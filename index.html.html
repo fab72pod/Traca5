@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Scanner Production</title>
+    <style>
+        /* CSS ULTRA-BASIQUE POUR EVITER LES BLOCAGES */
+        body { 
+            font-family: sans-serif; 
+            background-color: #f0f2f5; 
+            margin: 0; 
+            padding: 15px; 
+            display: block !important; /* Force l'affichage */
+        }
+        .card { 
+            background: white; 
+            border-radius: 10px; 
+            padding: 15px; 
+            margin-bottom: 10px; 
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2); 
+        }
+        .btn { 
+            width: 100%; 
+            padding: 15px; 
+            border-radius: 8px; 
+            border: none; 
+            font-weight: bold; 
+            cursor: pointer; 
+            margin-bottom: 10px; 
+            font-size: 16px; 
+        }
+        .btn-blue { background: #1a73e8; color: white; }
+        .btn-grey { background: #dadce0; color: #3c4043; }
+        
+        .machine-grid { 
+            display: flex; 
+            gap: 10px; 
+            margin-top: 10px; 
+        }
+        .m-btn { 
+            flex: 1;
+            padding: 15px 5px; 
+            border: 2px solid #ddd; 
+            border-radius: 8px; 
+            background: white; 
+            font-weight: bold; 
+        }
+        .m-active { 
+            border-color: #1a73e8; 
+            background: #e8f0fe; 
+            color: #1a73e8; 
+        }
+        
+        .steps { 
+            display: flex; 
+            gap: 5px; 
+            margin: 15px 0; 
+        }
+        .step { 
+            flex: 1; 
+            padding: 10px 5px; 
+            border: 1px solid #ddd; 
+            border-radius: 5px; 
+            text-align: center; 
+            font-size: 10px; 
+        }
+        .active { 
+            border: 2px solid #1a73e8; 
+            background: #eff6ff; 
+            font-weight: bold; 
+        }
+        
+        #video-container { 
+            width: 100%; 
+            aspect-ratio: 4/3; 
+            background: #000; 
+            border-radius: 10px; 
+            overflow: hidden; 
+            display: none; 
+            margin-bottom: 10px; 
+        }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        
+        #log-area { 
+            background: #222; 
+            color: #0f0; 
+            padding: 10px; 
+            font-family: monospace; 
+            font-size: 11px; 
+            border-radius: 5px; 
+            margin-top: 20px; 
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+
+    <div style="max-width: 500px; margin: auto;">
+        <!-- Entête -->
+        <div class="card">
+            <h1 style="margin:0; font-size: 18px;">⚙️ Suivi Production</h1>
+            <p id="js-stat" style="color: red; font-size: 12px; margin: 5px 0 0 0;">Initialisation...</p>
+        </div>
+
+        <!-- Sélection Machine -->
+        <div class="card">
+            <label style="font-size: 12px; font-weight: bold;">1. MACHINE</label>
+            <div class="machine-grid">
+                <button id="btn-LAR2" class="m-btn m-active" onclick="changeM('LAR2')">LAR2</button>
+                <button id="btn-LAC2" class="m-btn" onclick="changeM('LAC2')">LAC2</button>
+                <button id="btn-LAR3" class="m-btn" onclick="changeM('LAR3')">LAR3</button>
+            </div>
+        </div>
+
+        <!-- Étapes et Scanner -->
+        <div class="card">
+            <div class="steps">
+                <div id="st1" class="step active">Composant<br><span id="txt1">-</span></div>
+                <div id="st2" class="step">Référence<br><span id="txt2">-</span></div>
+                <div id="st3" class="step">Série<br><span id="txt3">-</span></div>
+            </div>
+
+            <div id="video-container">
+                <video id="video"></video>
+            </div>
+
+            <button id="main-cam-btn" class="btn btn-blue" onclick="runScanner()">LANCER LE SCANNER</button>
+            <button class="btn btn-grey" onclick="askManual()">SAISIE MANUELLE</button>
+            <button class="btn btn-grey" style="color:red; font-size: 11px;" onclick="doReset()">REINITIALISER</button>
+        </div>
+
+        <!-- Historique -->
+        <div class="card">
+            <h3 style="font-size: 14px; margin-top: 0;">Derniers Scans</h3>
+            <div id="hist-view" style="font-size: 12px;">Aucun historique local.</div>
+        </div>
+
+        <!-- Debug Console Visible sur l'écran -->
+        <div id="log-area">Console de diagnostic système...</div>
+    </div>
+
+    <script>
+        // Fonction de log robuste
+        function writeLog(msg) {
+            const area = document.getElementById('log-area');
+            if(area) area.innerText += "\n> " + msg;
+            console.log(msg);
+        }
+
+        let stepIdx = 1;
+        let sessionData = { machine: 'LAR2', c: '', r: '', s: '' };
+        let history = JSON.parse(localStorage.getItem('prod_scans_final') || '[]');
+        let scanner = null;
+
+        // Lancement immédiat
+        try {
+            window.onload = function() {
+                document.getElementById('js-stat').innerText = "Système Opérationnel ✅";
+                document.getElementById('js-stat').style.color = "green";
+                writeLog("Fenêtre chargée. Prêt pour l'utilisation.");
+                updateHistoryList();
+            };
+        } catch(e) {
+            alert("Erreur critique chargement: " + e.message);
+        }
+
+        function changeM(name) {
+            sessionData.machine = name;
+            document.querySelectorAll('.m-btn').forEach(b => b.classList.remove('m-active'));
+            document.getElementById('btn-' + name).classList.add('m-active');
+            writeLog("Machine : " + name);
+        }
+
+        function askManual() {
+            const val = prompt("Entrez la valeur manuellement :");
+            if(val) nextStep(val);
+        }
+
+        function nextStep(val) {
+            writeLog("Entrée : " + val);
+            if (stepIdx === 1) { sessionData.c = val; document.getElementById('txt1').innerText = val; stepIdx = 2; }
+            else if (stepIdx === 2) { sessionData.r = val; document.getElementById('txt2').innerText = val; stepIdx = 3; }
+            else if (stepIdx === 3) { sessionData.s = val; document.getElementById('txt3').innerText = val; finalize(); return; }
+            
+            // Update UI steps
+            for(let i=1; i<=3; i++) {
+                document.getElementById('st' + i).className = (stepIdx === i) ? 'step active' : 'step';
+            }
+        }
+
+        function finalize() {
+            const item = { ...sessionData, date: new Date().toLocaleTimeString() };
+            history.unshift(item);
+            localStorage.setItem('prod_scans_final', JSON.stringify(history));
+            writeLog("Données enregistrées localement.");
+            alert("Scan terminé et sauvegardé !");
+            doReset();
+            updateHistoryList();
+        }
+
+        function doReset() {
+            stepIdx = 1;
+            sessionData.c = ''; sessionData.r = ''; sessionData.s = '';
+            document.getElementById('txt1').innerText = '-';
+            document.getElementById('txt2').innerText = '-';
+            document.getElementById('txt3').innerText = '-';
+            for(let i=1; i<=3; i++) {
+                document.getElementById('st' + i).className = (i === 1) ? 'step active' : 'step';
+            }
+            writeLog("Cycle réinitialisé.");
+        }
+
+        async function runScanner() {
+            const btn = document.getElementById('main-cam-btn');
+            const container = document.getElementById('video-container');
+
+            if (container.style.display === 'block') {
+                if(scanner) scanner.reset();
+                container.style.display = 'none';
+                btn.innerText = "LANCER LE SCANNER";
+                return;
+            }
+
+            try {
+                writeLog("Chargement du moteur de scan...");
+                if (typeof ZXing === 'undefined') {
+                    const s = document.createElement('script');
+                    s.src = "https://unpkg.com/@zxing/library@latest";
+                    s.onload = () => {
+                        writeLog("Bibliothèque chargée.");
+                        startCamera();
+                    };
+                    s.onerror = () => writeLog("ERREUR: Impossible de charger le module de scan.");
+                    document.head.appendChild(s);
+                } else {
+                    startCamera();
+                }
+            } catch (e) {
+                writeLog("ERREUR CAMERA: " + e.message);
+            }
+        }
+
+        function startCamera() {
+            scanner = new ZXing.BrowserMultiFormatReader();
+            document.getElementById('video-container').style.display = 'block';
+            document.getElementById('main-cam-btn').innerText = "ARRÊTER CAMERA";
+            writeLog("Caméra active.");
+            scanner.decodeFromVideoDevice(undefined, 'video', (res) => {
+                if (res) nextStep(res.text);
+            });
+        }
+
+        function updateHistoryList() {
+            const hView = document.getElementById('hist-view');
+            if(history.length === 0) return;
+            hView.innerHTML = history.slice(0, 5).map(h => `
+                <div style="border-bottom:1px solid #eee; padding:8px 0;">
+                    <b>${h.date} - ${h.machine}</b><br>
+                    C: ${h.c} | R: ${h.r} | S: ${h.s}
+                </div>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
